@@ -1,0 +1,204 @@
+name: Screenshots
+
+# Pictures of an app's screens from the simulator, for whoever has no Mac at hand. An app calls
+# this from a workflow of its own: see "See an app's screens without a Mac" in the README.
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: Labels of the Mac to run on, as a JSON list. There is no fallback to another one.
+        type: string
+        required: true
+      scheme:
+        description: The Xcode scheme that builds the app.
+        type: string
+        required: true
+      devices:
+        description: Simulator device types, as a JSON list. Each gets a job of its own.
+        type: string
+        required: true
+      screens:
+        description: One screen a line. A name for the picture, then the app's launch arguments.
+        type: string
+        required: true
+      directory:
+        description: The folder with the Xcode project or workspace.
+        type: string
+        default: .
+      prepare:
+        description: Shell commands to run in that folder before the build, like "xcodegen generate".
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.directory }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare
+        if: inputs.prepare != ''
+        env:
+          PREPARE: ${{ inputs.prepare }}
+        run: bash -euo pipefail -c "$PREPARE"
+      - name: Build for the simulator
+        env:
+          SCHEME: ${{ inputs.scheme }}
+        run: |
+          derived="$RUNNER_TEMP/screenshots-build"
+          rm -rf "$derived"
+          xcodebuild build -quiet -scheme "$SCHEME" -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$derived"
+          apps=("$derived"/Build/Products/*-iphonesimulator/*.app)
+          if [[ ${#apps[@]} != 1 || ! -d ${apps[0]} ]]; then
+            echo "::error::The scheme has to build exactly one app, but built: ${apps[*]}"
+            exit 1
+          fi
+          # An artifact loses the executable bit, a tar file in it does not.
+          tar -cf "$RUNNER_TEMP/app.tar" -C "$(dirname "${apps[0]}")" "$(basename "${apps[0]}")"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-for-screenshots
+          path: ${{ runner.temp }}/app.tar
+          retention-days: 1
+
+  capture:
+    name: ${{ matrix.device }}
+    needs: build
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: 35
+    strategy:
+      # A device that fails must not take the pictures of the others with it.
+      fail-fast: false
+      matrix:
+        device: ${{ fromJSON(inputs.devices) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVICE: ${{ matrix.device }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-for-screenshots
+          path: ${{ runner.temp }}/app
+      # The steps have limits of their own: when the job's runs out, the upload is lost too.
+      - name: Start the simulator
+        timeout-minutes: 8
+        run: |
+          udid=$(xcrun simctl create "Screenshots $GITHUB_RUN_ID" "$DEVICE")
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100
+      - name: Take the pictures
+        timeout-minutes: 20
+        env:
+          SCREENS: ${{ inputs.screens }}
+        run: |
+          out="$RUNNER_TEMP/screenshots"
+          rm -rf "$out"
+          mkdir "$out"
+          cd "$RUNNER_TEMP/app"
+          tar -xf app.tar
+          app=$(echo *.app)
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          xcrun simctl install "$UDID" "$app"
+
+          # Prints "blank" if the middle of a picture, without the system's bars, has one color,
+          # else a digest of it.
+          cat > "$RUNNER_TEMP/look.py" <<'PYTHON'
+          import hashlib, struct, sys
+          data = open(sys.argv[1], "rb").read()
+          start, = struct.unpack_from("<I", data, 10)
+          width, height = struct.unpack_from("<ii", data, 18)
+          size = struct.unpack_from("<H", data, 28)[0] // 8
+          row = (width * size + 3) // 4 * 4
+          height = abs(height)
+          middle = [data[start + y * row:][:width * size] for y in range(height // 8, height * 7 // 8)]
+          flat = all(max(line[c::size]) - min(line[c::size]) < 8 for line in middle for c in range(3))
+          flat = flat and all(abs(line[c] - middle[0][c]) < 8 for line in middle for c in range(3))
+          print("blank" if flat else hashlib.sha256(b"".join(middle)).hexdigest())
+          PYTHON
+
+          failed=0
+          # The first start in a new simulator can take minutes.
+          limit=240
+          set -f
+          while read -r line <&3; do
+            set -- $line
+            [[ $# -gt 0 ]] || continue
+            name=$1
+            shift
+            if [[ $name == *[!A-Za-z0-9_-]* ]]; then
+              echo "::error::$name: a name can have letters, digits, - and _"
+              failed=1
+              continue
+            fi
+            echo "$name: $*"
+            if ! started=$(xcrun simctl launch --terminate-running-process \
+              --stdout="$out/$name.stdout.log" --stderr="$out/$name.stderr.log" "$UDID" "$bundle" "$@")
+            then
+              echo "::error::$name: the app did not start"
+              failed=1
+              continue
+            fi
+            # A picture right after the launch is blank: wait until two in a row are the same.
+            before=
+            settled=0
+            end=$((SECONDS + limit))
+            limit=90
+            while [[ $settled == 0 && $SECONDS -lt $end ]]; do
+              sleep 2
+              xcrun simctl io "$UDID" screenshot "$out/$name.png" 2> /dev/null
+              sips -s format bmp "$out/$name.png" --out "$RUNNER_TEMP/look.bmp" > /dev/null
+              now=$(python3 "$RUNNER_TEMP/look.py" "$RUNNER_TEMP/look.bmp")
+              [[ $now == blank || $now != "$before" ]] || settled=1
+              before=$now
+            done
+            if ! kill -0 "${started##*: }" 2> /dev/null; then
+              echo "::error::$name: the app has quit. The end of what it printed:"
+              tail -n 40 "$out/$name.stdout.log" "$out/$name.stderr.log" || true
+              failed=1
+            elif [[ $now == blank ]]; then
+              echo "::error::$name: the screen stayed blank"
+              failed=1
+            elif [[ $settled == 0 ]]; then
+              echo "::warning::$name: the screen kept changing, so this is one moment of it"
+            fi
+          done 3<<< "$SCREENS"
+          exit $failed
+      - name: Upload what there is
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots ${{ matrix.device }}
+          path: ${{ runner.temp }}/screenshots
+          retention-days: 7
+      - name: Print small copies
+        if: always()
+        timeout-minutes: 2
+        run: |
+          # Artifacts come from a host that a cloud session often may not reach, unlike this log.
+          for picture in "$RUNNER_TEMP"/screenshots/*.png; do
+            [[ -f $picture ]] || continue
+            name=$(basename "$picture" .png)
+            sips -s format jpeg -s formatOptions 60 -Z 1000 "$picture" --out "$RUNNER_TEMP/small.jpg" > /dev/null
+            echo "::group::$name"
+            base64 -i "$RUNNER_TEMP/small.jpg" | tr -d '\n' | fold -w 1000 | sed "s/^/picture:$name:/"
+            echo
+            echo "::endgroup::"
+          done
+      - name: Remove the simulator
+        if: always() && env.UDID != ''
+        timeout-minutes: 2
+        run: xcrun simctl delete "$UDID"
