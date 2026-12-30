@@ -90,6 +90,32 @@ simulator.
 This repository is public. What belongs to one app stays in that app: its names, addresses,
 team id, and the requests of its server.
 
+### Optional Mac capacity
+
+Keep **Build and test (iOS)** as the required iOS check. Pull requests and ordinary
+pushes use GitHub-hosted runners. For an approved push, CI checks the hosted queue
+after three minutes. A second Mac gets up to four more minutes to start. If both
+stay queued the check fails. Unavailable public job metadata leaves the hosted
+job in place. A failed test or a device build failure never triggers a retry.
+
+Before opting in, an organization owner must verify all of the following:
+
+- Protect `main` with required review, including workflow changes. Review the
+  entire commit, including the package manifest, tests and build configuration.
+- Provision a fresh, disposable Mac VM for each job with Xcode 27, an iPhone
+  simulator and jq. Verify teardown, no shared writable state, host mounts,
+  signing credentials or access to private services. A runner label alone
+  provides no isolation.
+- Create a dedicated `ios-common-isolated` runner group with label
+  `ios-common-xcode-27`. Allow public access only for this repository and
+  restrict workflow access to `OWNER/REPO/.github/workflows/ci.yml@refs/heads/main`
+  using the actual owner and repository. Verify other workflows and refs
+  cannot use it. Leave existing groups unchanged.
+
+Only then set the repository Actions variable `IOS_APPROVED_SHA` to the full
+reviewed commit ID and re-run **all jobs** for that main push. Clear it after
+use. Leave it unset if any of the restrictions cannot be enforced.
+
 ## Make a version
 
 Versions are tags, and an app gets a change only from a new one. Once `main` is green:

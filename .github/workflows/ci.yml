@@ -11,8 +11,9 @@ concurrency:
 permissions:
   contents: read
 
-# This repository is public, so anybody can propose a change that runs here: only
-# GitHub's own machines, and no secrets.
+env:
+  JOBS_URL: ${{ github.api_url }}/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs
+
 jobs:
   linux:
     name: Build and test (Linux)
@@ -25,21 +26,149 @@ jobs:
           persist-credentials: false
       - run: swift test
 
-  ios:
-    name: Build and test (iOS)
-    # GitHub's image with Xcode 27, which the apps are built with.
+  hosted:
+    name: Hosted iOS
     runs-on: xcode-27
+    concurrency: ios-hosted-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Test on a simulator
+      - &simulator
+        name: Test on a simulator
+        shell: bash
         run: |
-          xcodebuild -version
-          udid=$(xcrun simctl list devices available -j | jq -r '
+          xcodebuild -version | grep -E '^Xcode 27([. ]|$)'
+          udid=$(xcrun simctl list devices available -j | jq -er '
             [.devices | to_entries[] | select(.key | contains(".iOS-")) | .value[]
-              | select(.name | startswith("iPhone"))] | last | .udid')
+              | select(.name | startswith("iPhone"))] | last | .udid // error("No iPhone simulator")')
           xcodebuild test -scheme IOSCommon -destination "platform=iOS Simulator,id=$udid"
-      - name: Build for a device
+      - &device
+        name: Build for a device
         run: xcodebuild build -quiet -scheme IOSCommon -destination 'generic/platform=iOS'
+
+  # The owner must also restrict the runner group outside this repository.
+  delay:
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && github.workflow_sha == github.sha &&
+      vars.IOS_APPROVED_SHA == github.sha
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    outputs:
+      late: ${{ steps.queue.outputs.late }}
+    steps:
+      - id: queue
+        run: |
+          sleep 180
+          if curl -fsS --max-time 10 "$JOBS_URL" | jq -e '
+            any(.jobs[]; .name == "Hosted iOS" and .status == "queued" and .runner_id == null)'
+          then
+            echo late=true >> "$GITHUB_OUTPUT"
+          fi
+
+  isolated:
+    name: Isolated iOS
+    needs: delay
+    if: needs.delay.outputs.late == 'true' && vars.IOS_APPROVED_SHA == github.sha
+    runs-on:
+      group: ios-common-isolated
+      labels: ios-common-xcode-27
+    concurrency: ios-isolated-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 35
+    steps:
+      - name: Confirm the hosted job was cancelled before assignment
+        shell: bash
+        run: |
+          for attempt in {1..18}; do
+            if curl -fsS --max-time 5 "$JOBS_URL" | jq -e '
+              any(.jobs[]; .name == "Hosted iOS" and .conclusion == "cancelled"
+                and (.runner_id // 0) == 0 and (.runner_name // "") == "" and .steps == [])'
+            then
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1
+      - *checkout
+      - *simulator
+      - *device
+
+  decide:
+    needs: delay
+    if: needs.delay.outputs.late == 'true'
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 6
+    outputs:
+      drop: ${{ steps.choose.outputs.drop }}
+      expired: ${{ steps.choose.outputs.expired }}
+    steps:
+      - id: choose
+        run: |
+          # Public metadata only. Prefer hosted on a tie or unreadable state.
+          drop=isolated
+          for attempt in {1..12}; do
+            if state=$(curl -fsS --max-time 5 "$JOBS_URL" | jq -er '
+              (.jobs[] | select(.name == "Hosted iOS")) as $hosted |
+              if $hosted.status != "queued" or $hosted.runner_id != null then "hosted"
+              elif any(.jobs[]; .name == "Isolated iOS" and .status == "in_progress") then "isolated"
+              else "waiting" end')
+            then
+              case "$state" in
+                waiting) if [[ $attempt == 12 ]]; then echo "expired=true" >> "$GITHUB_OUTPUT"; fi ;;
+                hosted) break ;;
+                isolated) drop=hosted; break ;;
+              esac
+            fi
+            sleep 15
+          done
+          echo "drop=$drop" >> "$GITHUB_OUTPUT"
+
+  drop:
+    needs: [delay, decide]
+    if: always() && !cancelled() && needs.delay.outputs.late == 'true'
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    concurrency:
+      group: ios-${{ needs.decide.outputs.drop || 'isolated' }}-${{ github.run_id }}-${{ github.run_attempt }}
+      cancel-in-progress: true
+    steps:
+      - run: echo "Released the unused runner"
+
+  expire:
+    needs: decide
+    if: always() && !cancelled() && needs.decide.outputs.expired == 'true'
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    concurrency:
+      group: ios-hosted-${{ github.run_id }}-${{ github.run_attempt }}
+      cancel-in-progress: true
+    steps:
+      - run: echo "Neither runner started within the queue limit"
+
+  ios:
+    name: Build and test (iOS)
+    needs: [hosted, isolated, decide, drop]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - name: Require one complete build
+        env:
+          HOSTED: ${{ needs.hosted.result }}
+          ISOLATED: ${{ needs.isolated.result }}
+          DROP: ${{ needs.decide.outputs.drop }}
+          RELEASE: ${{ needs.drop.result }}
+        run: |
+          case "$HOSTED/$ISOLATED" in
+            success/skipped|success/cancelled) exit 0 ;;
+            cancelled/success) [[ "$DROP" == hosted && "$RELEASE" == success ]] ;;
+            *) exit 1 ;;
+          esac
