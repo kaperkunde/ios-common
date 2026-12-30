@@ -137,6 +137,11 @@ jobs:
             [[ $# -gt 0 ]] || continue
             name=$1
             shift
+            if [[ $name == *[!A-Za-z0-9_-]* ]]; then
+              echo "::error::$name: a name can have letters, digits, - and _"
+              failed=1
+              continue
+            fi
             echo "$name: $*"
             if ! started=$(xcrun simctl launch --terminate-running-process \
               --stdout="$out/$name.stdout.log" --stderr="$out/$name.stderr.log" "$UDID" "$bundle" "$@")
@@ -173,6 +178,20 @@ jobs:
           name: screenshots ${{ matrix.device }}
           path: ${{ runner.temp }}/screenshots
           retention-days: 7
+      - name: Print small copies
+        if: always()
+        timeout-minutes: 2
+        run: |
+          # Artifacts come from a host that a cloud session often may not reach, unlike this log.
+          for picture in "$RUNNER_TEMP"/screenshots/*.png; do
+            [[ -f $picture ]] || continue
+            name=$(basename "$picture" .png)
+            sips -s format jpeg -s formatOptions 60 -Z 1000 "$picture" --out "$RUNNER_TEMP/small.jpg" > /dev/null
+            echo "::group::$name"
+            base64 -i "$RUNNER_TEMP/small.jpg" | tr -d '\n' | fold -w 1000 | sed "s/^/picture:$name:/"
+            echo
+            echo "::endgroup::"
+          done
       - name: Remove the simulator
         if: always() && env.UDID != ''
         timeout-minutes: 2

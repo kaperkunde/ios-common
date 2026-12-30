@@ -114,18 +114,35 @@ jobs:
 - The app has to read the arguments itself, in a debug build:
   `UserDefaults.standard.bool(forKey: "sampleData")` and `.string(forKey: "screen")` give them.
   Show sample data without a sign-in or a server, and ask for no permission.
-- An argument cannot contain a space.
+- A name has letters, digits, `-` and `_`. An argument cannot contain a space.
 - A picture is taken once the screen no longer changes. The job fails, but keeps what it has, if
   a screen stays blank or the app quits. What the app printed is beside its picture.
+- Pictures and logs of a public repository are public: sample data only.
 
 To run it on a branch, change the list of screens in that file and push. Once the file is on the
-default branch, this does it too. Then find the run, and get the pictures once it is completed:
+default branch, a dispatch does it too. Then find the run and its jobs:
 
 ```bash
 repo=<owner>/<app>
 gh api -X POST "repos/$repo/actions/workflows/screenshots.yml/dispatches" -f ref=<branch>
 gh api "repos/$repo/actions/workflows/screenshots.yml/runs?branch=<branch>" \
   --jq '.workflow_runs[0] | .id, .status, .conclusion'
+gh api "repos/$repo/actions/runs/<run id>/jobs" --jq '.jobs[] | [.id, .name, .conclusion] | @tsv'
+```
+
+A cloud session often may not download artifacts, as GitHub keeps them on
+`*.blob.core.windows.net`. So the log of each device's job has small copies of its pictures:
+
+```bash
+gh api "repos/$repo/actions/jobs/<job id>/logs" > job.log
+for name in $(grep -oE ' picture:[A-Za-z0-9_-]+:' job.log | cut -d: -f2 | sort -u); do
+  sed -n "s/^.* picture:$name://p" job.log | tr -d '\r' | base64 -d > "$name.jpg"
+done
+```
+
+Where that host is allowed, the artifacts have them in full size, with what the app printed:
+
+```bash
 gh api "repos/$repo/actions/runs/<run id>/artifacts" --jq '.artifacts[] | [.id, .name] | @tsv'
 gh api "repos/$repo/actions/artifacts/<artifact id>/zip" > screenshots.zip
 ```

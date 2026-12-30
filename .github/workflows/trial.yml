@@ -20,12 +20,3 @@ jobs:
         blank -screen blank
         crash -screen crash
         last -screen last
-  fetch:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo hello > hello.txt
-      - uses: actions/upload-artifact@v7
-        with:
-          name: hello (M5)
-          path: hello.txt
-          retention-days: 1
