@@ -1,0 +1,22 @@
+name: Trial
+on:
+  push:
+    branches: [claude/task-f9ac50-1e7tc0]
+permissions:
+  contents: read
+jobs:
+  good:
+    uses: ./.github/workflows/screenshots.yml
+    with:
+      runner: '["xcode-27"]'
+      scheme: Trial
+      directory: trial
+      prepare: which xcodegen || brew install xcodegen; xcodegen generate
+      devices: '["iPhone 17", "iPad Pro 13-inch (M5)"]'
+      screens: |
+        list -screen list
+        settings -screen settings -sampleData YES
+        moving -screen moving
+        blank -screen blank
+        crash -screen crash
+        last -screen last
