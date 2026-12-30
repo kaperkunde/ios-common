@@ -76,7 +76,7 @@ jobs:
     name: ${{ matrix.device }}
     needs: build
     runs-on: ${{ fromJSON(inputs.runner) }}
-    timeout-minutes: 30
+    timeout-minutes: 35
     strategy:
       # A device that fails must not take the pictures of the others with it.
       fail-fast: false
@@ -101,7 +101,7 @@ jobs:
           xcrun simctl bootstatus "$udid" -b
           xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100
       - name: Take the pictures
-        timeout-minutes: 15
+        timeout-minutes: 20
         env:
           SCREENS: ${{ inputs.screens }}
         run: |
@@ -131,6 +131,8 @@ jobs:
           PYTHON
 
           failed=0
+          # The first start in a new simulator can take minutes.
+          limit=240
           set -f
           while read -r line <&3; do
             set -- $line
@@ -150,11 +152,11 @@ jobs:
               failed=1
               continue
             fi
-            # A picture right after the launch is blank: wait until two in a row are the same. The
-            # first start in a new simulator can take more than a minute.
+            # A picture right after the launch is blank: wait until two in a row are the same.
             before=
             settled=0
-            end=$((SECONDS + 90))
+            end=$((SECONDS + limit))
+            limit=90
             while [[ $settled == 0 && $SECONDS -lt $end ]]; do
               sleep 2
               xcrun simctl io "$UDID" screenshot "$out/$name.png" 2> /dev/null
