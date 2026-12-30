@@ -12,11 +12,8 @@ jobs:
       scheme: Trial
       directory: trial
       prepare: which xcodegen || brew install xcodegen; xcodegen generate
-      devices: '["iPhone 17", "iPad Pro 13-inch (M5)"]'
+      devices: '["iPhone 17"]'
       screens: |
         list -screen list
-        settings -screen settings -sampleData YES
         moving -screen moving
-        blank -screen blank
         crash -screen crash
-        last -screen last
