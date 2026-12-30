@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# This repository is public, so anybody can propose a change that runs here: only
+# GitHub's own machines, and no secrets.
+jobs:
+  linux:
+    name: Build and test (Linux)
+    runs-on: ubuntu-latest
+    container: swift:6.4-noble
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: swift test
+
+  ios:
+    name: Build and test (iOS)
+    # GitHub's image with Xcode 27, which the apps are built with.
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Test on a simulator
+        run: |
+          xcodebuild -version
+          udid=$(xcrun simctl list devices available -j | jq -r '
+            [.devices | to_entries[] | select(.key | contains(".iOS-")) | .value[]
+              | select(.name | startswith("iPhone"))] | last | .udid')
+          xcodebuild test -scheme IOSCommon -destination "platform=iOS Simulator,id=$udid"
+      - name: Build for a device
+        run: xcodebuild build -quiet -scheme IOSCommon -destination 'generic/platform=iOS'
