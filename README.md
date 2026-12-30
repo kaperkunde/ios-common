@@ -92,8 +92,9 @@ team id, and the requests of its server.
 
 ### Optional Mac capacity
 
-Keep **Build and test (iOS)** as the required iOS check. Pull requests and ordinary
-pushes use GitHub-hosted runners. For an approved push, CI checks the hosted queue
+Keep **Build and test (iOS)** as the required iOS check. Pushes and fork PRs
+use only GitHub-hosted runners. Only a PR from this repository targeting `main`
+can use the fallback. For an approved PR, CI checks the hosted queue
 after three minutes. A second Mac gets up to four more minutes to start. If both
 stay queued the check fails. Unavailable public job metadata leaves the hosted
 job in place. A failed test or a device build failure never triggers a retry.
@@ -109,12 +110,14 @@ Before opting in, an organization owner must verify all of the following:
 - Create a dedicated `ios-common-isolated` runner group with label
   `ios-common-xcode-27`. Allow public access only for this repository and
   restrict workflow access to `OWNER/REPO/.github/workflows/ci.yml@FULL_COMMIT_SHA`
-  using the actual owner, repository and reviewed main commit. Verify that
+  using the actual owner, repository and reviewed PR merge commit. Verify that
   other workflows and revisions cannot use it. A moving branch could run a
   modified workflow that removes the approval check. Leave existing groups unchanged.
 
 Only then set the repository Actions variable `IOS_APPROVED_SHA` to the full
-reviewed commit ID and re-run **all jobs** for that main push. Clear it and
+reviewed synthetic merge commit ID from the PR run (the workflow and checkout
+must both use that SHA, not the branch tip). Re-run **all jobs** for that PR.
+A new merge commit requires a new review and grant. Clear the variable and
 revoke the workflow grant after use. Leave it unset if any restriction cannot
 be enforced.
 
