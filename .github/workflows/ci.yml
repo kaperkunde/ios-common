@@ -53,6 +53,7 @@ jobs:
   delay:
     if: >-
       github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.id != null &&
       github.event.pull_request.head.repo.id == github.event.repository.id &&
       github.base_ref == 'main' && github.workflow_sha == github.sha &&
       vars.IOS_APPROVED_SHA == github.sha
@@ -69,7 +70,8 @@ jobs:
           sleep 180
           if curl -fsS --max-time 10 "$JOBS_URL" | jq -e '
             any(.jobs[]; .name == "Hosted iOS" and .status == "queued" and has("runner_id")
-              and (.runner_id // 0) == 0 and (.runner_name // "") == "")'
+              and has("runner_name") and (.runner_id == null or .runner_id == 0)
+              and (.runner_name == null or .runner_name == ""))'
           then
             echo late=true >> "$GITHUB_OUTPUT"
           fi
@@ -80,6 +82,7 @@ jobs:
     if: >-
       needs.delay.outputs.late == 'true' &&
       github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.id != null &&
       github.event.pull_request.head.repo.id == github.event.repository.id &&
       github.base_ref == 'main' && github.workflow_sha == github.sha &&
       vars.IOS_APPROVED_SHA == github.sha
@@ -97,7 +100,8 @@ jobs:
             if curl -fsS --max-time 5 "$JOBS_URL" | jq -e '
               any(.jobs[]; .name == "Hosted iOS" and .conclusion == "cancelled"
                 and has("runner_id") and has("runner_name")
-                and (.runner_id // 0) == 0 and (.runner_name // "") == "" and .steps == [])'
+                and (.runner_id == null or .runner_id == 0)
+                and (.runner_name == null or .runner_name == "") and .steps == [])'
             then
               exit 0
             fi
@@ -116,7 +120,6 @@ jobs:
     timeout-minutes: 6
     outputs:
       drop: ${{ steps.choose.outputs.drop }}
-      expired: ${{ steps.choose.outputs.expired }}
     steps:
       - id: choose
         run: |
@@ -126,13 +129,14 @@ jobs:
             if state=$(curl -fsS --max-time 5 "$JOBS_URL" | jq -er '
               (.jobs[] | select(.name == "Hosted iOS")) as $hosted |
               if $hosted.status != "queued" or ($hosted | has("runner_id") | not)
-                or ($hosted.runner_id // 0) != 0 or ($hosted.runner_name // "") != ""
+                or ($hosted | has("runner_name") | not)
+                or ($hosted.runner_id != null and $hosted.runner_id != 0)
+                or ($hosted.runner_name != null and $hosted.runner_name != "")
               then "hosted"
               elif any(.jobs[]; .name == "Isolated iOS" and .status == "in_progress") then "isolated"
               else "waiting" end')
             then
               case "$state" in
-                waiting) if [[ $attempt == 12 ]]; then echo "expired=true" >> "$GITHUB_OUTPUT"; fi ;;
                 hosted) break ;;
                 isolated) drop=hosted; break ;;
               esac
@@ -152,18 +156,6 @@ jobs:
       cancel-in-progress: true
     steps:
       - run: echo "Released the unused runner"
-
-  expire:
-    needs: decide
-    if: always() && !cancelled() && needs.decide.outputs.expired == 'true'
-    runs-on: ubuntu-latest
-    permissions: {}
-    timeout-minutes: 2
-    concurrency:
-      group: ios-hosted-${{ github.run_id }}-${{ github.run_attempt }}
-      cancel-in-progress: true
-    steps:
-      - run: echo "Neither runner started within the queue limit"
 
   ios:
     name: Build and test (iOS)

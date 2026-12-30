@@ -95,9 +95,10 @@ team id, and the requests of its server.
 Keep **Build and test (iOS)** as the required iOS check. Pushes and fork PRs
 use only GitHub-hosted runners. Only a PR from this repository targeting `main`
 can use the fallback. For an approved PR, CI checks the hosted queue
-after three minutes. A second Mac gets up to four more minutes to start. If both
-stay queued the check fails. Unavailable public job metadata leaves the hosted
-job in place. A failed test or a device build failure never triggers a retry.
+after three minutes. CI polls for the second Mac up to twelve times. If it
+stays queued or job metadata is unavailable, the hosted job keeps its place
+until it starts or reaches GitHub’s hosted queue limit. A failed test or a
+device build failure never triggers a retry.
 
 Before opting in, an organization owner must verify all of the following:
 
