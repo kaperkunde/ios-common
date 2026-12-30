@@ -33,6 +33,9 @@ extension URLRequest {
 /// HTTPS over `URLSession`. Make one and keep it.
 ///
 /// A redirect is not followed: the 3xx is the answer, so a token in a header goes nowhere else.
+///
+/// A server that streams has to send a `Content-Type`, such as `text/event-stream`: without one Apple's
+/// system can hold back the answer until it has about 512 bytes or the end.
 public struct URLSessionHTTP: HTTPTransport {
   private let session: URLSession
   private let answers: Answers

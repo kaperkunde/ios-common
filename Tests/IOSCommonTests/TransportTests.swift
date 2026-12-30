@@ -29,7 +29,8 @@ private final class StandIn: URLProtocol {
       client?.urlProtocol(self, didLoad: Data("here".utf8))
       client?.urlProtocolDidFinishLoading(self)
     case "/open":
-      head(200)
+      // Without a type Apple's system holds the first bytes back to guess one, as it does for a server.
+      head(200, ["Content-Type": "text/event-stream"])
       client?.urlProtocol(self, didLoad: Data("first".utf8))
     case "/silent": break
     default: client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
