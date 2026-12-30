@@ -8,7 +8,7 @@ jobs:
   good:
     uses: ./.github/workflows/screenshots.yml
     with:
-      runner: '["xcode-27"]'
+      runner: '["macos-26"]'
       scheme: Trial
       directory: trial
       prepare: which xcodegen || brew install xcodegen; xcodegen generate
@@ -20,3 +20,12 @@ jobs:
         blank -screen blank
         crash -screen crash
         last -screen last
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hello > hello.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hello (M5)
+          path: hello.txt
+          retention-days: 1

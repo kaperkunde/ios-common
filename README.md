@@ -82,6 +82,54 @@ let next = try await holder.accessToken(replacing: token)    // after a 401
     earlier: [KeychainStore(service: "com.example.app")])
   ```
 
+## See an app's screens without a Mac
+
+The workflow `screenshots.yml` builds an app, starts it in the simulator with the launch
+arguments you give for each screen, and keeps the pictures as artifacts. Each device is a job of
+its own. An app calls it from `.github/workflows/screenshots.yml`:
+
+```yaml
+name: Screenshots
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/screenshots.yml]
+permissions:
+  contents: read
+jobs:
+  screenshots:
+    uses: kaperkunde/ios-common/.github/workflows/screenshots.yml@1.0.0
+    with:
+      runner: '["self-hosted", "macOS"]'
+      prepare: xcodegen generate
+      scheme: MyApp
+      devices: '["iPhone 17", "iPad Pro 13-inch (M5)"]'
+      screens: |
+        home -sampleData YES -screen home
+        settings -sampleData YES -screen settings
+```
+
+- `runner` has the labels of the Mac. It runs there or not at all. Keep a public app off your own
+  Macs: anybody can propose a change to it.
+- The app has to read the arguments itself, in a debug build:
+  `UserDefaults.standard.bool(forKey: "sampleData")` and `.string(forKey: "screen")` give them.
+  Show sample data without a sign-in or a server, and ask for no permission.
+- An argument cannot contain a space.
+- A picture is taken once the screen no longer changes. The job fails, but keeps what it has, if
+  a screen stays blank or the app quits. What the app printed is beside its picture.
+
+To run it on a branch, change the list of screens in that file and push. Once the file is on the
+default branch, this does it too. Then find the run, and get the pictures once it is completed:
+
+```bash
+repo=<owner>/<app>
+gh api -X POST "repos/$repo/actions/workflows/screenshots.yml/dispatches" -f ref=<branch>
+gh api "repos/$repo/actions/workflows/screenshots.yml/runs?branch=<branch>" \
+  --jq '.workflow_runs[0] | .id, .status, .conclusion'
+gh api "repos/$repo/actions/runs/<run id>/artifacts" --jq '.artifacts[] | [.id, .name] | @tsv'
+gh api "repos/$repo/actions/artifacts/<artifact id>/zip" > screenshots.zip
+```
+
 ## Work on it
 
 `swift test` runs the tests that need no Apple system. CI runs those, and all of them on an iOS
