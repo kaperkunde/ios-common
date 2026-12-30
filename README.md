@@ -108,13 +108,15 @@ Before opting in, an organization owner must verify all of the following:
   provides no isolation.
 - Create a dedicated `ios-common-isolated` runner group with label
   `ios-common-xcode-27`. Allow public access only for this repository and
-  restrict workflow access to `OWNER/REPO/.github/workflows/ci.yml@refs/heads/main`
-  using the actual owner and repository. Verify other workflows and refs
-  cannot use it. Leave existing groups unchanged.
+  restrict workflow access to `OWNER/REPO/.github/workflows/ci.yml@FULL_COMMIT_SHA`
+  using the actual owner, repository and reviewed main commit. Verify that
+  other workflows and revisions cannot use it. A moving branch could run a
+  modified workflow that removes the approval check. Leave existing groups unchanged.
 
 Only then set the repository Actions variable `IOS_APPROVED_SHA` to the full
-reviewed commit ID and re-run **all jobs** for that main push. Clear it after
-use. Leave it unset if any of the restrictions cannot be enforced.
+reviewed commit ID and re-run **all jobs** for that main push. Clear it and
+revoke the workflow grant after use. Leave it unset if any restriction cannot
+be enforced.
 
 ## Make a version
 

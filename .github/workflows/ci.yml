@@ -53,7 +53,7 @@ jobs:
   delay:
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      github.ref_protected && github.workflow_sha == github.sha &&
+      github.ref_protected &&
       vars.IOS_APPROVED_SHA == github.sha
     runs-on: ubuntu-latest
     permissions: {}
@@ -63,6 +63,8 @@ jobs:
     steps:
       - id: queue
         run: |
+          # Check the immutable workflow revision before requesting a Mac.
+          [[ "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]] || exit 1
           sleep 180
           if curl -fsS --max-time 10 "$JOBS_URL" | jq -e '
             any(.jobs[]; .name == "Hosted iOS" and .status == "queued" and .runner_id == null)'
@@ -73,19 +75,24 @@ jobs:
   isolated:
     name: Isolated iOS
     needs: delay
-    if: needs.delay.outputs.late == 'true' && vars.IOS_APPROVED_SHA == github.sha
+    if: >-
+      needs.delay.outputs.late == 'true' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.IOS_APPROVED_SHA == github.sha
     runs-on:
       group: ios-common-isolated
       labels: ios-common-xcode-27
     concurrency: ios-isolated-${{ github.run_id }}-${{ github.run_attempt }}
-    timeout-minutes: 35
+    timeout-minutes: 41
     steps:
       - name: Confirm the hosted job was cancelled before assignment
         shell: bash
         run: |
-          for attempt in {1..18}; do
+          # Outlast the six-minute decision job even on a fast API.
+          for attempt in {1..42}; do
             if curl -fsS --max-time 5 "$JOBS_URL" | jq -e '
               any(.jobs[]; .name == "Hosted iOS" and .conclusion == "cancelled"
+                and has("runner_id") and has("runner_name")
                 and (.runner_id // 0) == 0 and (.runner_name // "") == "" and .steps == [])'
             then
               exit 0
