@@ -68,7 +68,8 @@ jobs:
           [[ "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]] || exit 1
           sleep 180
           if curl -fsS --max-time 10 "$JOBS_URL" | jq -e '
-            any(.jobs[]; .name == "Hosted iOS" and .status == "queued" and .runner_id == null)'
+            any(.jobs[]; .name == "Hosted iOS" and .status == "queued" and has("runner_id")
+              and (.runner_id // 0) == 0 and (.runner_name // "") == "")'
           then
             echo late=true >> "$GITHUB_OUTPUT"
           fi
@@ -124,7 +125,9 @@ jobs:
           for attempt in {1..12}; do
             if state=$(curl -fsS --max-time 5 "$JOBS_URL" | jq -er '
               (.jobs[] | select(.name == "Hosted iOS")) as $hosted |
-              if $hosted.status != "queued" or $hosted.runner_id != null then "hosted"
+              if $hosted.status != "queued" or ($hosted | has("runner_id") | not)
+                or ($hosted.runner_id // 0) != 0 or ($hosted.runner_name // "") != ""
+              then "hosted"
               elif any(.jobs[]; .name == "Isolated iOS" and .status == "in_progress") then "isolated"
               else "waiting" end')
             then
