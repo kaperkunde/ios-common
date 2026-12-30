@@ -27,8 +27,7 @@ jobs:
 
   ios:
     name: Build and test (iOS)
-    # GitHub's image with Xcode 27.
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
