@@ -98,7 +98,7 @@ permissions:
   contents: read
 jobs:
   screenshots:
-    uses: kaperkunde/ios-common/.github/workflows/screenshots.yml@1.0.0
+    uses: kaperkunde/ios-common/.github/workflows/screenshots.yml@c208fe7c3816b8ebc7ea7b160ed183ba7fe9b4e2
     with:
       runner: '["self-hosted", "macOS"]'
       prepare: xcodegen generate
@@ -109,6 +109,8 @@ jobs:
         settings -sampleData YES -screen settings
 ```
 
+- The workflow is called at a commit of `main`. An app gets a later change to it only when you put
+  a newer commit there.
 - `runner` has the labels of the Mac. It runs there or not at all. Keep a public app off your own
   Macs: anybody can propose a change to it.
 - The app has to read the arguments itself, in a debug build:
