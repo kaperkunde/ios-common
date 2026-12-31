@@ -1,0 +1,34 @@
+name: Trial late
+on:
+  push:
+    branches: [claude/task-3c3390-98k2r8]
+permissions:
+  contents: read
+jobs:
+  ios:
+    name: Build and test (iOS)
+    runs-on: trial-no-such-mac
+    timeout-minutes: 30
+    concurrency:
+      group: ${{ github.workflow }}-ios-${{ github.run_id }}-github
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: echo ran
+  own-mac:
+    name: Own Mac
+    uses: ./.github/workflows/trial-own.yml
+  result:
+    name: CI result
+    needs: [ios, own-mac]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    env:
+      IOS: ${{ needs.ios.result }}
+      OWN_MAC: ${{ needs.own-mac.outputs.passed }}
+    steps:
+      - run: |
+          echo "iOS: $IOS, on our own Mac: ${OWN_MAC:-not used}"
+          [[ $IOS == success || $OWN_MAC == true ]]
