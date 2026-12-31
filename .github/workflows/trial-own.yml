@@ -45,7 +45,7 @@ jobs:
           # "gone" is over without a test: cancelled, or never given a Mac.
           state() {
             jq -r --arg name "$1" '
-              [.jobs[] | select(.name == $name or (.name | endsWith(" / " + $name)))][0]
+              [.jobs[] | select(.name == $name or (.name | endswith(" / " + $name)))][0]
               | if . == null then "waiting"
                 elif .status == "in_progress" then "running"
                 elif .status != "completed" then "waiting"
