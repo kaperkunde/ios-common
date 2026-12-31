@@ -12,9 +12,11 @@ A Swift package with what more than one of our iOS apps needs. It has no depende
 | `MovedSecretStore` | Reads what an earlier service name or access group still holds. |
 | `MemorySecretStore` | Secrets in memory, for tests and previews. |
 | `SignInHolder` | Keeps a sign-in and renews its token, once however many ask. |
+| `ProblemReporter`, `ProblemReport` | A screen to report a problem, opened by shaking the phone. |
+| `LogCollector` | The app's last log lines for such a report, without secrets. |
 
 All of it builds on Linux too, so that an app can test its own logic there, except
-`URLSessionWebSocket` and `KeychainStore`.
+`URLSessionWebSocket`, `KeychainStore` and `ProblemReporter`.
 
 ## Use it in an app
 
@@ -81,6 +83,60 @@ let next = try await holder.accessToken(replacing: token)    // after a 401
     KeychainStore(service: "com.example.app", accessGroup: group),
     earlier: [KeychainStore(service: "com.example.app")])
   ```
+
+## Let people report a problem by shaking the phone
+
+The screen has a text field, and the app's log with the versions of app and iOS and the model of
+the device. The person can read the log first, and leave all of that out. Make one log and one
+reporter when the app starts, and say how a report is sent:
+
+```swift
+import IOSCommon
+
+let log = LogCollector()    // the last hour, and at most 256 KiB
+
+@main struct MyApp: App {
+  private let reporter = ProblemReporter(log: log) { report in
+    let answer = try await http.send(
+      HTTPRequest(
+        URL(string: "https://api.example.com/problems")!, method: "POST",
+        headers: [
+          "Content-Type": "application/json",
+          "Idempotency-Key": report.id.uuidString,
+        ],
+        body: try report.intakeBody()))
+    guard answer.status == 201 else { throw ReportRefused() }
+    return nil    // or what the person has to know, such as "Open the link we mailed you."
+  }
+
+  init() { reporter.listenForShakes() }
+
+  var body: some Scene {
+    WindowGroup {
+      HomeScreen(reportProblem: reporter.show)    // for a menu item
+    }
+  }
+}
+
+log.write("Sync started")
+```
+
+- An app must not hold a key of Kaido: whoever has the app has the key. Send to the app's own
+  server, which adds the key and who reports it, or to Kaido's intake without a key.
+- `intakeBody()` is the JSON that Kaido's intake takes: `text` and `logs`. A server that passes it
+  on has to let 3 MiB through.
+- Throw when the report was not taken. It is then kept, and the screen offers to send it again,
+  with the same `id`. `unsentCount()` is for a badge on the menu item.
+- Have a menu item too. The person can turn shaking off on the screen, and back on only there or
+  in the app's settings: `@AppStorage(ProblemReporter.shakeKey) var shakes = true`.
+- While text is edited, shaking does not open the screen: that is iOS's Shake to Undo.
+- The log is in memory and ends with the app. It takes out what looks like a password, a token, a
+  key or an address, or is called one. That is a net and no promise: do not write secrets, or what
+  people say to each other, to it.
+- Call `await reporter.forget()` when a person signs out, so that the next one does not send
+  their log and reports.
+- The screen is in English. To translate it, add its texts to the app's string catalog by hand:
+  they are the keys in `ProblemReportScreen.swift`.
 
 ## See an app's screens without a Mac
 
