@@ -1,7 +1,9 @@
 name: CI
 
 on:
+  # A branch is tested once, by its pull request.
   push:
+    branches: [main]
   pull_request:
 
 concurrency:
@@ -12,7 +14,8 @@ permissions:
   contents: read
 
 # This repository is public, so anybody can propose a change that runs here: only
-# GitHub's own machines, and no secrets.
+# GitHub's own machines, and no secrets. The one exception is "own-mac", which decides for itself
+# what it takes, as a pull request can change all of this file.
 jobs:
   linux:
     name: Build and test (Linux)
@@ -30,16 +33,37 @@ jobs:
     # GitHub's image with Xcode 27, which the apps are built with.
     runs-on: xcode-27
     timeout-minutes: 30
+    # own-mac.yml cancels it by this, and finds it by its name.
+    concurrency:
+      group: ios-${{ github.run_id }}-github
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Test on a simulator
-        run: |
-          xcodebuild -version
-          udid=$(xcrun simctl list devices available -j | jq -r '
-            [.devices | to_entries[] | select(.key | contains(".iOS-")) | .value[]
-              | select(.name | startswith("iPhone"))] | last | .udid')
-          xcodebuild test -scheme IOSCommon -destination "platform=iOS Simulator,id=$udid"
-      - name: Build for a device
-        run: xcodebuild build -quiet -scheme IOSCommon -destination 'generic/platform=iOS'
+      - name: Test on a simulator and build for a device
+        run: scripts/test-ios.sh
+
+  own-mac:
+    # The same on a Mac of our own when GitHub has none free, for pull requests from this repository
+    # only. The Mac accepts that file at this one commit: see "When GitHub has no Mac free" in the
+    # README before you change it.
+    name: Own Mac
+    uses: kaperkunde/ios-common/.github/workflows/own-mac.yml@01b220ed93d68fb2e05164c3b466b3761929ce23
+
+  result:
+    # The one check to require: a job that lost to the other Mac is shown as cancelled.
+    name: CI result
+    needs: [linux, ios, own-mac]
+    # Always, as a skipped check counts as passed.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    env:
+      LINUX: ${{ needs.linux.result }}
+      IOS: ${{ needs.ios.result }}
+      OWN_MAC: ${{ needs.own-mac.outputs.passed }}
+    steps:
+      - run: |
+          echo "Linux: $LINUX, iOS: $IOS, iOS on our own Mac: ${OWN_MAC:-not passed there}"
+          [[ $LINUX == success ]] && [[ $IOS == success || $OWN_MAC == true ]]

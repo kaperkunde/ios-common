@@ -1,0 +1,155 @@
+name: Own Mac
+
+# The iOS job of ci.yml on a Mac of our own, for when GitHub has none free: see "When GitHub has no
+# Mac free" in the README. It is off until the repository variable CI_MAC_RUNNER has a label.
+#
+# This repository is public, and a pull request can change every workflow in it. So what keeps a
+# stranger's code off the Mac is not in ci.yml. It is these two together:
+# - The Mac's runner group accepts this file at one commit only, the one that ci.yml calls.
+# - This file, which a pull request can call but not change, only takes a pull request whose branch
+#   is in this repository.
+# It has no inputs and no secrets, and nothing that decides here comes from the checkout.
+on:
+  workflow_call:
+    outputs:
+      passed:
+        description: '"true" if the tests ran on the own Mac and passed.'
+        value: ${{ jobs.own.outputs.passed }}
+
+permissions:
+  contents: read
+
+jobs:
+  late:
+    name: Wait for GitHub's Mac
+    if: >-
+      vars.CI_MAC_RUNNER != '' && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      late: ${{ steps.watch.outputs.late }}
+    steps:
+      - id: watch
+        name: Wait for GitHub's Mac
+        env:
+          WAIT_FOR: late
+          # How long GitHub's Mac has to start before the own one is asked too.
+          LIMIT: 300
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: &watch |
+          # Reads how far the two jobs are, until that answers WAIT_FOR or LIMIT seconds are over.
+          # What cannot be read leaves the tests with GitHub's Mac.
+          url="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          url="$url/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"
+          # "gone" is over without a test: cancelled, or never given a Mac.
+          state() {
+            jq -r --arg name "$1" '
+              [.jobs[] | select(.name == $name or (.name | endswith(" / " + $name)))][0]
+              | if . == null then "waiting"
+                elif .status == "in_progress" then "running"
+                elif .status != "completed" then "waiting"
+                elif .conclusion == "cancelled" or (.runner_name // "") == "" then "gone"
+                else "done" end' <<< "$jobs"
+          }
+          answer() {
+            echo "$1"
+            echo "$1" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          end=$((SECONDS + LIMIT))
+          while true; do
+            over=$((SECONDS >= end))
+            if jobs=$(curl -fsS -m 15 -H "Authorization: Bearer $GH_TOKEN" "$url") &&
+              github=$(state "Build and test (iOS)") && own=$(state "Test on our own Mac")
+            then
+              echo "GitHub's Mac: $github, own Mac: $own"
+              case "$WAIT_FOR $github $own $over" in
+                "late running "* | "late done "*) answer late=false ;;
+                "late gone "* | "late "*" 1") answer late=true ;;
+                # GitHub's Mac wins when both have started.
+                "first running "* | "first done "*) answer drop=own ;;
+                "first "*" running "* | "first "*" done "*) answer drop=github ;;
+                "first "*" gone "* | "first "*" 1") answer drop=own ;;
+                "turn gone "*) exit 0 ;;
+                "turn done "*) break ;;
+              esac
+            else
+              echo "::warning::The jobs of this run could not be read."
+            fi
+            [[ $over == 0 ]] || break
+            sleep 15
+          done
+          case $WAIT_FOR in
+            late) answer late=false ;;
+            first) answer drop=own ;;
+          esac
+          echo "::error::The tests stay with GitHub's Mac, so this one does not run them."
+          exit 1
+
+  own:
+    name: Test on our own Mac
+    needs: late
+    if: >-
+      needs.late.outputs.late == 'true' &&
+      vars.CI_MAC_RUNNER != '' && github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ vars.CI_MAC_RUNNER }}
+    timeout-minutes: 40
+    # What "drop" cancels it by.
+    concurrency:
+      group: ios-${{ github.run_id }}-own
+    outputs:
+      passed: ${{ steps.passed.outputs.passed }}
+    steps:
+      - name: Wait until GitHub's job is dropped
+        env:
+          WAIT_FOR: turn
+          LIMIT: 600
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: *watch
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Test on a simulator and build for a device
+        run: scripts/test-ios.sh
+      - id: passed
+        run: echo "passed=true" >> "$GITHUB_OUTPUT"
+
+  first:
+    name: Wait for the first Mac to start
+    needs: late
+    if: needs.late.outputs.late == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    outputs:
+      drop: ${{ steps.watch.outputs.drop }}
+    steps:
+      - id: watch
+        name: Wait for the first Mac to start
+        env:
+          WAIT_FOR: first
+          # How long the own Mac has to start: it can be busy, or off.
+          LIMIT: 1800
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: *watch
+
+  drop:
+    # Joins the concurrency group of the other job. That cancels it, also while it waits for a Mac,
+    # and needs no permission. With no answer it is the own Mac's, which would wait for a day.
+    name: Drop the other job
+    needs: [late, first]
+    if: ${{ !cancelled() && needs.late.outputs.late == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    concurrency:
+      group: ios-${{ github.run_id }}-${{ needs.first.outputs.drop || 'own' }}
+      cancel-in-progress: true
+    steps:
+      - env:
+          DROPPED: ${{ needs.first.outputs.drop || 'own' }}
+        run: echo "Dropped the job for this Mac:" "$DROPPED"
