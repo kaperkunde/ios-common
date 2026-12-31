@@ -3,7 +3,7 @@ name: CI
 on:
   # A branch is tested once, by its pull request.
   push:
-    branches: [main, claude/task-3c3390-98k2r8]
+    branches: [main]
   pull_request:
 
 concurrency:

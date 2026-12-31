@@ -151,9 +151,41 @@ gh api "repos/$repo/actions/artifacts/<artifact id>/zip" > screenshots.zip
 
 `swift test` runs the tests that need no Apple system. CI runs those, and all of them on an iOS
 simulator.
+`scripts/test-ios.sh` does the latter on a Mac. CI runs for each pull request and on `main`. The
+check to require is `CI result`.
 
 This repository is public. What belongs to one app stays in that app: its names, addresses,
 team id, and the requests of its server.
+
+## When GitHub has no Mac free
+
+CI's iOS job runs on GitHub's Mac. If that has not started after 5 minutes, or GitHub gave up on
+it, `own-mac.yml` queues the same tests on a Mac of our own too. The first to start runs them, and
+the other job is cancelled before it does. If our Mac has not started after 30 minutes, it is left
+out. The run is then shown as cancelled, and `CI result` says whether the tests passed.
+
+Only a pull request from a branch in this repository gets there. One from a fork waits for
+GitHub's Mac, and so does `main`.
+
+It is off until an owner of the organization has done all of this, in this order:
+
+1. The Mac gives each job a new macOS virtual machine and deletes it afterwards. It has Xcode 27
+   with an iOS simulator, and `jq`. The machine holds no credentials, and reaches neither the
+   Mac's files nor the network at home or in the office. A runner that works on the Mac itself is
+   not enough.
+2. A runner for this repository alone is in a runner group of its own. Leave the groups of other
+   repositories as they are. In the group, choose:
+   - **Repository access**: only this repository, with **Allow public repositories** on.
+   - **Workflow access**: **Selected workflows**, and only the line after `uses:` of the job
+     `own-mac` in `ci.yml`, with the commit at its end.
+
+   This is what keeps a stranger's code off the Mac: a pull request can put any label into a
+   workflow of its own. If the group does not offer **Workflow access**, stop here.
+3. The runner has a label that no other runner has. The label and the runner's name are public.
+4. The repository variable `CI_MAC_RUNNER` has that label. Delete it to turn all of this off.
+
+`ci.yml` calls `own-mac.yml` at a commit, so a change to that file does nothing by itself. Merge it
+first. Then put the new commit of `main` into `ci.yml` and into the group's workflow access.
 
 ## Make a version
 
