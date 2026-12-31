@@ -35,6 +35,8 @@ private final class Clock: Sendable {
     ("myapp://back?code=abc&state=def", "abc"),
     ("myapp://back#id=abc", "abc"),
     ("GET /reset?t=abc 500", "abc"),
+    ("url=https://a.example:8080/b:c?abc", "abc"),
+    ("https://a.example/https://b.example/#abc", "abc"),
     ("got 3f786850e387550fdab836ed7e6dc881de23001b", "3f786850"),
     ("got q83vEjRWeJCrze8SNFZ4kKvN7xI0VniQq83vEjRWeJA=", "q83vEjRW"),
     ("-----BEGIN RSA PRIVATE KEY-----\nMIIEow\nIBAAK\n-----END RSA PRIVATE KEY-----", "MIIEow"),
@@ -48,6 +50,7 @@ private final class Clock: Sendable {
 
   @Test func takesAddressesOut() {
     #expect(Redaction.clean("Mail sam.o'neil+x@mail.example.org now") == "Mail [address] now")
+    #expect(Redaction.clean("to=sam%40example.org,b@example.org") == "to=[address],[address]")
     #expect(Redaction.clean("refused by 10.0.0.3:5432") == "refused by [address]:5432")
   }
 
@@ -72,6 +75,7 @@ private final class Clock: Sendable {
   @Test(arguments: [
     "a", "a-", "http://", "a.", "1:", "token", "?a", "a@", "%40", "Bearer ", "password ", "sk-a", "eyJaaaaa.",
     "-----BEGIN PRIVATE KEY-----", "password=\"", "password=\\\"a", "a1", "a+", "token\": ",
+    "a%40", "a://b:", "1.", "é",
   ])
   func staysQuickOnAnything(part: String) {
     // As long as a line can be without being cut.

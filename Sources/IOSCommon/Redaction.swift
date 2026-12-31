@@ -31,11 +31,13 @@ enum Redaction {
   private static let value = #"(?:\\"(?:(?!\\").)*+|(?:Optional\()?"(?:[^"\\]|\\.)*+|'[^']*+|[^\s"',;&]+)"#
   private static let uuid = #"[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}(?![\w-])"#
 
+  /// None may read the same run of characters again from each place in it: a line is cleaned where
+  /// it is written, which can be the main thread.
   private static let rules = [
     Rule(#"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,40}PRIVATE KEY-----|$(?![\s\S]))"#, "[secret]"),
     // Whole headers: a cookie has many values.
     Rule(#"(\b(?:[\w-]{0,20}authorization|(?:set-)?cookie)"# + isSetTo + #")[^\r\n]+"#, "$1[secret]"),
-    Rule(#"(\b[a-z][a-z\d+.-]{0,20}://[^\s?#"'<>]{0,2000})([?#])[^\s"'<>)\]]+"#, "$1$2[removed]"),
+    Rule(#"(\b[a-z][a-z\d+.-]{0,20}://[^\s?#"'<>:]*+(?::(?!//)[^\s?#"'<>:]*+)*+)([?#])[^\s"'<>)\]]+"#, "$1$2[removed]"),
     Rule(#"\?[\w.%~+\[\]-]{1,200}=[^\s"'<>)]*"#, "?[removed]"),
     Rule(#"(\b[a-z][a-z\d+.-]{0,20}://)[^\s/@"'<>]{1,500}@"#, "$1[secret]@"),
     Rule(#"\beyJ[\w-]{5,}\.[\w-]{5,}(?:\.[\w-]*)*"#, "[secret]"),
@@ -46,7 +48,7 @@ enum Redaction {
     // Anything else long and mixed, such as a key in hex or base64. A UUID is mostly a harmless id.
     Rule(#"(?<![\w-])(?!"# + uuid + #")(?=[a-z_-]*\d)(?=[\d_-]*[a-z])[\w-]{32,}"#, "[secret]"),
     Rule(#"(?<![a-z\d+/])(?:[a-z\d+/]{20,}={1,2}(?![\w"'])|(?=[a-z\d/]*\+)[a-z\d+/]{40,})"#, "[secret]"),
-    Rule(#"[\p{L}\p{N}._%+'-]{1,256}(?:@|%40)[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63}){0,8}\.\p{L}{2,63}"#, "[address]"),
+    Rule(#"(?<![\p{L}\p{N}._%+'-])[\p{L}\p{N}._%+'-]+(?:@|%40)[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63}){0,8}\.\p{L}{2,63}"#, "[address]"),
     Rule(#"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\d)"#, "[address]"),
   ]
 
