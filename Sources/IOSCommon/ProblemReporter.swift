@@ -1,4 +1,5 @@
 #if os(iOS)
+  import CoreMotion
   import ObjectiveC
   import SwiftUI
   import UIKit
@@ -42,14 +43,10 @@
       outbox = ReportOutbox(folder: folder, sender: send)
     }
 
-    /// From now on, shaking opens the screen, except while text is edited: then it is iOS's own
-    /// Shake to Undo. Only the last reporter that called this is told.
+    /// From now on, a clear shake, back and forth a few times, opens the screen, except while text is
+    /// edited: then it is iOS's own Shake to Undo. Only the last reporter that called this is told.
     public func listenForShakes() {
-      Shakes.listen { window in
-        let defaults = UserDefaults.standard
-        guard defaults.object(forKey: Self.shakeKey) == nil || defaults.bool(forKey: Self.shakeKey) else { return }
-        self.show(in: window)
-      }
+      Shakes.listen { self.show(in: $0) }
     }
 
     /// Opens the screen, for a menu item. Does nothing if it is open.
@@ -103,34 +100,89 @@
     }
   }
 
-  /// Tells of shakes that reach a window, which is where they end up wherever the app is.
+  /// Tells of clear shakes, in the window that iOS tells of them. That is where they end up wherever
+  /// the app is.
+  ///
+  /// iOS already takes a bump for a shake, and does not say how strong it was. So its word only starts
+  /// the accelerometer, for two seconds, and `ShakeDetector` decides. That needs no permission.
   @MainActor
+  @available(iOSApplicationExtension, unavailable)
   enum Shakes {
     private static var listener: (@MainActor (UIWindow) -> Void)?
     private static var isInstalled = false
 
+    private static let motion = CMMotionManager()
+    private static var detector = ShakeDetector()
+    private static weak var window: UIWindow?
+    /// When to stop, on the clock of the samples. The first one after iOS spoke sets it.
+    private static var end: TimeInterval?
+
     static func listen(_ listener: @escaping @MainActor (UIWindow) -> Void) {
       self.listener = listener
-      install()
+      guard !isInstalled else { return }
+      isInstalled = true
+      follow(#selector(UIResponder.motionBegan(_:with:))) { began(in: $0) }
+      follow(#selector(UIResponder.motionEnded(_:with:))) { window in
+        // A simulator has no accelerometer: there, iOS's word is enough.
+        if !motion.isAccelerometerAvailable { tell(window) }
+      }
     }
 
     /// Goes in front of what `UIWindow` does itself, which still happens. An override in an
     /// extension would replace that, and do so in each app that only links this package.
-    private static func install() {
-      let selector = #selector(UIResponder.motionEnded(_:with:))
-      guard !isInstalled, let method = class_getInstanceMethod(UIWindow.self, selector) else { return }
-      isInstalled = true
+    private static func follow(_ selector: Selector, then act: @escaping @MainActor (UIWindow) -> Void) {
+      guard let method = class_getInstanceMethod(UIWindow.self, selector) else { return }
       typealias Original = @convention(c) (UIWindow, Selector, UIEvent.EventSubtype, UIEvent?) -> Void
       let original = unsafeBitCast(method_getImplementation(method), to: Original.self)
       let replacement: @convention(block) (UIWindow, UIEvent.EventSubtype, UIEvent?) -> Void = {
         window, motion, event in
         original(window, selector, motion, event)
         MainActor.assumeIsolated {
-          if motion == .motionShake, !isEditingText(in: window) { listener?(window) }
+          if motion == .motionShake { act(window) }
         }
       }
       class_replaceMethod(
         UIWindow.self, selector, imp_implementationWithBlock(replacement), method_getTypeEncoding(method))
+    }
+
+    private static func began(in window: UIWindow) {
+      guard isWanted(in: window), motion.isAccelerometerAvailable else { return }
+      self.window = window
+      end = nil
+      // iOS can speak again during one shake, which then goes on.
+      guard !motion.isAccelerometerActive else { return }
+      detector = ShakeDetector()
+      motion.accelerometerUpdateInterval = 0.01
+      motion.startAccelerometerUpdates(to: .main) { @Sendable data, _ in
+        guard let data else { return }
+        let force = SIMD3(data.acceleration.x, data.acceleration.y, data.acceleration.z)
+        let time = data.timestamp
+        MainActor.assumeIsolated { feel(force, at: time) }
+      }
+    }
+
+    private static func feel(_ force: SIMD3<Double>, at time: TimeInterval) {
+      // A sample can still be on its way after the stop.
+      guard motion.isAccelerometerActive else { return }
+      let end = self.end ?? time + 2
+      self.end = end
+      guard time < end, let window, window.windowScene?.activationState == .foregroundActive else {
+        return motion.stopAccelerometerUpdates()
+      }
+      guard detector.feel(force, at: time) else { return }
+      motion.stopAccelerometerUpdates()
+      tell(window)
+    }
+
+    private static func tell(_ window: UIWindow) {
+      if isWanted(in: window) { listener?(window) }
+    }
+
+    private static func isWanted(in window: UIWindow) -> Bool {
+      let defaults = UserDefaults.standard
+      let key = ProblemReporter.shakeKey
+      let isOn = defaults.object(forKey: key) == nil || defaults.bool(forKey: key)
+      return isOn && !isEditingText(in: window)
     }
 
     static func isEditingText(in view: UIView) -> Bool {

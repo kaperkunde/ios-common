@@ -131,6 +131,10 @@ log.write("Sync started")
   with the same `id`. `unsentCount()` is for a badge on the menu item.
 - Have a menu item too. The person can turn shaking off on the screen, and back on only there or
   in the app's settings: `@AppStorage(ProblemReporter.shakeKey) var shakes = true`.
+- It takes a clear shake, back and forth a few times. A bump, a knock or walking does not open the
+  screen. When iOS tells of a shake, the accelerometer runs for two seconds to see how strong it is,
+  and never in the background. That asks the person for no permission. In a simulator, **Device >
+  Shake** is enough.
 - While text is edited, shaking does not open the screen: that is iOS's Shake to Undo.
 - The log is in memory and ends with the app. It takes out what looks like a password, a token, a
   key or an address, or is called one. That is a net and no promise: do not write secrets to it, and
