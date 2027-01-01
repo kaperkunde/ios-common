@@ -236,6 +236,53 @@ gh api "repos/$repo/actions/runs/<run id>/artifacts" --jq '.artifacts[] | [.id, 
 gh api "repos/$repo/actions/artifacts/<artifact id>/zip" > screenshots.zip
 ```
 
+## Send an app to TestFlight
+
+The workflow `testflight.yml` archives an app, signs it with Apple's cloud signing, uploads it for
+internal testers and tags the commit with its version. No Mac has to hold a certificate or a
+profile. An app calls it from `.github/workflows/testflight.yml`:
+
+```yaml
+name: TestFlight
+on:
+  workflow_dispatch:
+permissions:
+  contents: write    # for the tag
+jobs:
+  testflight:
+    uses: kaperkunde/ios-common/.github/workflows/testflight.yml@<commit of main>
+    with:
+      runner: '["self-hosted", "macOS"]'
+      prepare: xcodegen generate
+      scheme: MyApp
+      entitlements: |
+        MyApp.app: MyApp/MyApp.entitlements
+        MyWidget.appex: MyWidget/MyWidget.entitlements
+    secrets:
+      TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY: ${{ secrets.ASC_KEY }}
+```
+
+- Put a full commit there, not a branch: this workflow gets a key to your Apple account. An app
+  gets a later change only when you put a newer commit there.
+- Start it only by hand or from a branch you trust, never from a pull request.
+- The key is a team key of App Store Connect with the role Admin. Apple lets no lesser key use
+  cloud signing. `ASC_KEY` is the whole text of its `.p8` file.
+- The app has to exist in App Store Connect before the first upload.
+- Name each bundle that has entitlements, the app and its extensions. One that is left out is
+  uploaded without them, and the run says so. `$(AppIdentifierPrefix)`, `$(TeamIdentifierPrefix)`,
+  `$(DEVELOPMENT_TEAM)`, `$(CFBundleIdentifier)` and `$(PRODUCT_BUNDLE_IDENTIFIER)` are filled in.
+- The version is the next minor one after the highest tag: `1.4.2` gives `1.5.0`. Without a tag it
+  is `1.0.0`, so tag an app that is further with its last version first. Tags like `v1.4.2` need
+  `tag-prefix: v`. For a new major version, push a tag like `2.0.0` by hand: the next is `2.1.0`.
+- Each `Info.plist` has to have `$(MARKETING_VERSION)` as `CFBundleShortVersionString` and
+  `$(CURRENT_PROJECT_VERSION)` as `CFBundleVersion`. XcodeGen writes fixed ones unless
+  `project.yml` says so. The run stops before the upload if they do not fit.
+- The builds are for internal testers only: they cannot go to external ones or the App Store.
+- The commit is tagged after the upload. If only the tag failed, run the failed job again.
+
 ## Work on it
 
 `swift test` runs the tests that need no Apple system. CI runs those, and all of them on an iOS
