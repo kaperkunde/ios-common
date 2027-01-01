@@ -12,6 +12,8 @@
     }
 
     private let outbox: ReportOutbox
+    /// What the app says its log holds, already in the person's language.
+    private let logContents: String?
     @State private var draft: ReportDraft
     @State private var unsent: [ProblemReport] = []
     @State private var isSending = false
@@ -19,8 +21,9 @@
     @AppStorage(ProblemReporter.shakeKey) private var opensOnShake = true
     @Environment(\.dismiss) private var dismiss
 
-    init(draft: ReportDraft, outbox: ReportOutbox) {
+    init(draft: ReportDraft, logContents: String?, outbox: ReportOutbox) {
       _draft = State(initialValue: draft)
+      self.logContents = logContents
       self.outbox = outbox
     }
 
@@ -38,12 +41,14 @@
             }
           }
           Section {
-            Toggle("Attach logs and device details", isOn: $draft.includesLogs)
-            if draft.includesLogs {
+            Toggle("Attach app version and device details", isOn: $draft.includesAbout)
+            if draft.includesAbout {
               Text(verbatim: draft.about).font(.footnote).foregroundStyle(.secondary)
-              if !draft.log.isEmpty {
-                NavigationLink("Look at the logs") { LogScreen(title: Text("Logs"), log: draft.log) }
-              }
+            }
+          }
+          if !draft.log.isEmpty {
+            logSection(Text("Attach the app's log"), log: draft.log, isOn: $draft.includesLogs) {
+              if let logContents { Text(verbatim: logContents) }
             }
           }
           ForEach($draft.privateParts) { $part in privateSection($part) }
@@ -90,13 +95,20 @@
 
     private func privateSection(_ part: Binding<ReportDraft.PrivatePart>) -> some View {
       let title = Text(verbatim: part.wrappedValue.title)
-      let text = part.wrappedValue.log.text
-      return Section {
-        Toggle(isOn: part.isIncluded) { title }
-        // Also while it is off, so that it can be read before it is agreed to.
-        NavigationLink("Read it first") { LogScreen(title: title, log: text) }
-      } footer: {
+      return logSection(title, log: part.wrappedValue.log.text, isOn: part.isIncluded) {
         Text("This can be private. It is only sent if you turn it on.")
+      }
+    }
+
+    private func logSection(
+      _ title: Text, log: String, isOn: Binding<Bool>, @ViewBuilder footer: () -> some View
+    ) -> some View {
+      Section {
+        Toggle(isOn: isOn) { title }
+        // Also while it is off, so that it can be read before it is agreed to.
+        NavigationLink("Read it first") { LogScreen(title: title, log: log) }
+      } footer: {
+        footer()
       }
     }
 

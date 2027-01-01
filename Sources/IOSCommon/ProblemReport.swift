@@ -29,7 +29,7 @@ public struct ProblemReport: Codable, Sendable, Hashable, Identifiable {
   /// The app and its version, the system's version and the model of the device, on one line. Nil
   /// when the person left it out.
   public var about: String?
-  /// Empty when the person left them out.
+  /// Those the person turned on. Empty when there are none.
   public var logs: [Log]
 
   public init(id: UUID = UUID(), date: Date = Date(), text: String, about: String? = nil, logs: [Log] = []) {
@@ -88,8 +88,10 @@ struct ReportDraft {
   }
 
   var text = ""
-  /// Whether `about` and `log` go along. The private logs do not depend on it.
-  var includesLogs = true
+  /// Whether `log`, the app's own, goes along. Each private log has a switch of its own.
+  var includesLogs = false
+  /// Whether `about` goes along.
+  var includesAbout = true
   let about: String
   let log: String
   /// Without those that are empty.
@@ -107,12 +109,12 @@ struct ReportDraft {
   private var report: ProblemReport {
     ProblemReport(
       text: text.trimmingCharacters(in: .whitespacesAndNewlines),
-      about: includesLogs ? about : nil,
+      about: includesAbout ? about : nil,
       logs: logs)
   }
 
   /// Those that go along. If they are too long together, the oldest lines of the later ones are
-  /// left out, and the app's own log is the last to get room: the others were asked for.
+  /// left out, and the app's own log is the last to get room.
   private var logs: [ProblemReport.Log] {
     var room = ProblemReport.maxLogBytes
     func fitted(_ log: ProblemReport.Log) -> ProblemReport.Log? {
@@ -135,9 +137,10 @@ struct ReportDraft {
     return String(text[bytes.index(after: lineBreak)...])
   }
 
-  /// For the next report: a private log is agreed to for one report only.
+  /// For the next report: a log is agreed to for one report only.
   mutating func startAgain() {
     text = ""
+    includesLogs = false
     for index in privateParts.indices { privateParts[index].isIncluded = false }
   }
 

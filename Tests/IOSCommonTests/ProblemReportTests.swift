@@ -146,6 +146,7 @@ private final class Clock: Sendable {
   @Test func hasWhatTheIntakeTakes() throws {
     var draft = ReportDraft(about: "App 1.0 (2), iOS 26.1, iPhone17,1", log: "a line\n")
     draft.text = "  Sound stops\n"
+    draft.includesLogs = true
     let report = try #require(draft.finished())
     #expect(
       try fields(report) == [
@@ -154,16 +155,36 @@ private final class Clock: Sendable {
       ])
   }
 
-  @Test func leavesOutWhatThePersonDoes() throws {
+  @Test func sendsTheLogOnlyWhenTurnedOn() throws {
     var draft = ReportDraft(about: "App 1.0", log: "a line\n")
     draft.text = "Sound stops"
-    draft.includesLogs = false
+    #expect(try fields(#require(draft.finished())) == ["text": "Sound stops\n\nApp 1.0"])
+
+    draft.includesLogs = true
+    #expect(try #require(draft.finished()).logs == [.init(name: "app.log", text: "a line\n")])
+
+    // Agreed to for one report only.
+    draft.startAgain()
+    draft.text = "Sound stops again"
+    #expect(try fields(#require(draft.finished())) == ["text": "Sound stops again\n\nApp 1.0"])
+  }
+
+  @Test func leavesOutTheLineAboutTheAppAlone() throws {
+    var draft = ReportDraft(about: "App 1.0", log: "a line\n")
+    draft.text = "Sound stops"
+    draft.includesAbout = false
     #expect(try fields(#require(draft.finished())) == ["text": "Sound stops"])
+
+    draft.includesLogs = true
+    let report = try #require(draft.finished())
+    #expect(report.about == nil)
+    #expect(report.logs.map(\.name) == ["app.log"])
   }
 
   @Test func sendsNoEmptyLog() throws {
     var draft = ReportDraft(about: "App 1.0", log: "")
     draft.text = "Sound stops"
+    draft.includesLogs = true
     #expect(try #require(draft.finished()).logs.isEmpty)
   }
 
@@ -177,6 +198,7 @@ private final class Clock: Sendable {
     let item = privateLog("hello")
     var draft = ReportDraft(about: "App 1.0", log: "a line\n", privateLogs: [privateLog("", name: "empty.log"), item])
     draft.text = "Sound stops"
+    draft.includesLogs = true
     #expect(draft.privateParts.map(\.log.name) == ["said.log"])
     #expect(try #require(draft.finished()).logs.map(\.name) == ["app.log"])
 
@@ -192,7 +214,7 @@ private final class Clock: Sendable {
     // It does not depend on the switch for the other log.
     draft.includesLogs = false
     let report = try #require(draft.finished())
-    #expect(report.about == nil)
+    #expect(report.about == "App 1.0")
     #expect(report.logs.map(\.name) == ["said.log"])
 
     // Agreed to for one report only.
@@ -209,6 +231,7 @@ private final class Clock: Sendable {
     let own = (0..<max / 8).map { String($0 + 1_000_000) + "\n" }.joined()
     var draft = ReportDraft(about: "App", log: own, privateLogs: [item])
     draft.text = "Sound stops"
+    draft.includesLogs = true
     #expect(try #require(draft.finished()).logs.map(\.text) == [own])
 
     draft.privateParts[0].isIncluded = true
@@ -228,7 +251,7 @@ private final class Clock: Sendable {
     #expect(draft.problem == nil)
     draft.text += "a"
     #expect(draft.problem == .tooLong)
-    draft.includesLogs = false
+    draft.includesAbout = false
     #expect(draft.problem == nil)
   }
 }
