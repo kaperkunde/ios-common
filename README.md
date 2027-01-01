@@ -87,9 +87,10 @@ let next = try await holder.accessToken(replacing: token)    // after a 401
 
 ## Let people report a problem by shaking the phone
 
-The screen has a text field, and the app's log with the versions of app and iOS and the model of
-the device. The person can read the log first, and leave all of that out. Make one log and one
-reporter when the app starts, and say how a report is sent:
+The screen has a text field and two switches. One is for the versions of app and iOS and the model
+of the device, and is on. The other is for the app's log: it is off each time the screen opens and
+after each report, so a report has the log only if the person turns it on. They can read it
+first. Make one log and one reporter when the app starts, and say how a report is sent:
 
 ```swift
 import IOSCommon
@@ -134,6 +135,9 @@ log.write("Sync started")
 - The log is in memory and ends with the app. It takes out what looks like a password, a token, a
   key or an address, or is called one. That is a net and no promise: do not write secrets to it, and
   nothing private.
+- Say what the log holds in one plain line, which is shown by its switch:
+  `ProblemReporter(log: log, logContents: String(localized: "What the app did in the last hour."))`.
+  An empty log is not offered.
 - Private text, such as what people say to each other, goes to a log of its own. The screen offers
   it with a switch that is off each time, and the person can read it before they turn it on:
 
@@ -152,11 +156,14 @@ log.write("Sync started")
 
   It comes in `report.logs` like the other one. All logs of a report are at most 1 MiB together: if
   they are longer, the oldest lines are left out, of the app's own log first. A report that could
-  not be sent is kept with the private log that was turned on for it.
+  not be sent is kept with the logs that were turned on for it.
 - Call `await reporter.forget()` when a person signs out, so that the next one does not send
   their logs and reports.
 - The screen is in English. To translate it, add its texts to the app's string catalog by hand:
-  they are the keys in `ProblemReportScreen.swift`.
+  they are the keys in `ProblemReportScreen.swift`. An app that translated them before the log had a
+  switch of its own has to add "Attach app version and device details" and "Attach the app's log".
+  "Read it first" is now used for the app's log too. "Attach logs and device details", "Look at the
+  logs" and "Logs" are gone.
 
 ## See an app's screens without a Mac
 

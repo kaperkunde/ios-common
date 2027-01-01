@@ -14,12 +14,16 @@
     public nonisolated static let shakeKey = "IOSCommon.shakeToReport"
 
     private let log: LogCollector
+    private let logContents: String?
     private let privateLogs: [PrivateLog]
     private let outbox: ReportOutbox
     private weak var shown: UIViewController?
 
     /// - Parameters:
-    ///   - log: Its lines at the moment the screen opens go along, if the person agrees.
+    ///   - log: Its lines at the moment the screen opens go along, if the person turns it on
+    ///     for that report. Without lines it is not offered.
+    ///   - logContents: One plain line that says what the log holds, in the person's language. It is
+    ///     shown by the switch for the log.
     ///   - privateLogs: At most four more, each only if the person turns it on. One without lines
     ///     is not offered.
     ///   - folder: Where reports are kept that could not be sent.
@@ -27,12 +31,13 @@
     ///     returns is shown to the person, such as that they have to open a link in a mail; with
     ///     nil they are only told that it was sent. The text of a `LocalizedError` is shown too.
     public init(
-      log: LogCollector, privateLogs: [PrivateLog] = [],
+      log: LogCollector, logContents: String? = nil, privateLogs: [PrivateLog] = [],
       folder: URL = .applicationSupportDirectory.appending(path: "ProblemReports"),
       send: @escaping @Sendable (ProblemReport) async throws -> String?
     ) {
       precondition(privateLogs.count < ProblemReport.maxLogs, "A report has room for four private logs.")
       self.log = log
+      self.logContents = logContents
       self.privateLogs = privateLogs
       outbox = ReportOutbox(folder: folder, sender: send)
     }
@@ -69,7 +74,8 @@
       // Over whatever is open: a sheet of the root alone would not appear then.
       while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
       let draft = ReportDraft(about: Self.about, log: log.text, privateLogs: privateLogs)
-      let screen = UIHostingController(rootView: ProblemReportScreen(draft: draft, outbox: outbox))
+      let screen = UIHostingController(
+        rootView: ProblemReportScreen(draft: draft, logContents: logContents, outbox: outbox))
       screen.modalPresentationStyle = .formSheet
       shown = screen
       top.present(screen, animated: true)
