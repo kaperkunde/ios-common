@@ -13,6 +13,7 @@ A Swift package with what more than one of our iOS apps needs. It has no depende
 | `MemorySecretStore` | Secrets in memory, for tests and previews. |
 | `SignInHolder` | Keeps a sign-in and renews its token, once however many ask. |
 | `ProblemReporter`, `ProblemReport` | A screen to report a problem, opened by shaking the phone. |
+| `PrivateLog` | A log the screen offers too, sent only if the person turns it on. |
 | `LogCollector` | The app's last log lines for such a report, without secrets. |
 
 All of it builds on Linux too, so that an app can test its own logic there, except
@@ -131,10 +132,29 @@ log.write("Sync started")
   in the app's settings: `@AppStorage(ProblemReporter.shakeKey) var shakes = true`.
 - While text is edited, shaking does not open the screen: that is iOS's Shake to Undo.
 - The log is in memory and ends with the app. It takes out what looks like a password, a token, a
-  key or an address, or is called one. That is a net and no promise: do not write secrets, or what
-  people say to each other, to it.
+  key or an address, or is called one. That is a net and no promise: do not write secrets to it, and
+  nothing private.
+- Private text, such as what people say to each other, goes to a log of its own. The screen offers
+  it with a switch that is off each time, and the person can read it before they turn it on:
+
+  ```swift
+  let conversation = LogCollector()
+
+  ProblemReporter(
+    log: log,
+    privateLogs: [
+      PrivateLog(
+        name: "conversation.log", title: String(localized: "Attach what was said"),
+        log: conversation)
+    ]
+  ) { report in … }
+  ```
+
+  It comes in `report.logs` like the other one. All logs of a report are at most 1 MiB together: if
+  they are longer, the oldest lines are left out, of the app's own log first. A report that could
+  not be sent is kept with the private log that was turned on for it.
 - Call `await reporter.forget()` when a person signs out, so that the next one does not send
-  their log and reports.
+  their logs and reports.
 - The screen is in English. To translate it, add its texts to the app's string catalog by hand:
   they are the keys in `ProblemReportScreen.swift`.
 

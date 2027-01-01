@@ -167,6 +167,57 @@ private final class Clock: Sendable {
     #expect(try #require(draft.finished()).logs.isEmpty)
   }
 
+  private func privateLog(_ line: String, name: String = "said.log", maxBytes: Int = 1024) -> PrivateLog {
+    let log = LogCollector(maxBytes: maxBytes, now: { start })
+    if !line.isEmpty { log.write(line) }
+    return PrivateLog(name: name, title: "Attach what was said", log: log)
+  }
+
+  @Test func sendsAPrivateLogOnlyWhenTurnedOn() throws {
+    let item = privateLog("hello")
+    var draft = ReportDraft(about: "App 1.0", log: "a line\n", privateLogs: [privateLog("", name: "empty.log"), item])
+    draft.text = "Sound stops"
+    #expect(draft.privateParts.map(\.log.name) == ["said.log"])
+    #expect(try #require(draft.finished()).logs.map(\.name) == ["app.log"])
+
+    // What is sent is what could be read, not what was said since.
+    item.log.write("later")
+    draft.privateParts[0].isIncluded = true
+    #expect(
+      try #require(draft.finished()).logs == [
+        .init(name: "app.log", text: "a line\n"),
+        .init(name: "said.log", text: "2001-01-01T00:00:00.000Z hello\n"),
+      ])
+
+    // It does not depend on the switch for the other log.
+    draft.includesLogs = false
+    let report = try #require(draft.finished())
+    #expect(report.about == nil)
+    #expect(report.logs.map(\.name) == ["said.log"])
+
+    // Agreed to for one report only.
+    draft.startAgain()
+    draft.text = "Sound stops again"
+    #expect(try #require(draft.finished()).logs.isEmpty)
+  }
+
+  @Test func leavesOutOldLinesWhenLogsAreTooLongTogether() throws {
+    let item = privateLog("hello")
+    let size = item.log.text.utf8.count
+    let max = ProblemReport.maxLogBytes
+    // Lines of 8 bytes, which fill a report alone.
+    let own = (0..<max / 8).map { String($0 + 1_000_000) + "\n" }.joined()
+    var draft = ReportDraft(about: "App", log: own, privateLogs: [item])
+    draft.text = "Sound stops"
+    #expect(try #require(draft.finished()).logs.map(\.text) == [own])
+
+    draft.privateParts[0].isIncluded = true
+    let logs = try #require(draft.finished()).logs
+    #expect(logs.map(\.name) == ["app.log", "said.log"])
+    #expect(logs[1].text == item.log.text)
+    #expect(logs[0].text == String(own.suffix((max - size) / 8 * 8)))
+  }
+
   @Test func saysWhatCannotBeSent() {
     var draft = ReportDraft(about: "App", log: "")
     draft.text = " too short "

@@ -14,20 +14,26 @@
     public nonisolated static let shakeKey = "IOSCommon.shakeToReport"
 
     private let log: LogCollector
+    private let privateLogs: [PrivateLog]
     private let outbox: ReportOutbox
     private weak var shown: UIViewController?
 
     /// - Parameters:
     ///   - log: Its lines at the moment the screen opens go along, if the person agrees.
+    ///   - privateLogs: At most four more, each only if the person turns it on. One without lines
+    ///     is not offered.
     ///   - folder: Where reports are kept that could not be sent.
     ///   - send: Sends a report the app's own way, and throws when it was not taken. What it
     ///     returns is shown to the person, such as that they have to open a link in a mail; with
     ///     nil they are only told that it was sent. The text of a `LocalizedError` is shown too.
     public init(
-      log: LogCollector, folder: URL = .applicationSupportDirectory.appending(path: "ProblemReports"),
+      log: LogCollector, privateLogs: [PrivateLog] = [],
+      folder: URL = .applicationSupportDirectory.appending(path: "ProblemReports"),
       send: @escaping @Sendable (ProblemReport) async throws -> String?
     ) {
+      precondition(privateLogs.count < ProblemReport.maxLogs, "A report has room for four private logs.")
       self.log = log
+      self.privateLogs = privateLogs
       outbox = ReportOutbox(folder: folder, sender: send)
     }
 
@@ -51,9 +57,10 @@
     /// How many reports could not be sent. The screen offers to send them again.
     public func unsentCount() async -> Int { await outbox.unsent().count }
 
-    /// Forgets the log and the reports that could not be sent, for when a person signs out.
+    /// Forgets the logs, private ones too, and the reports that could not be sent, for when a person signs out.
     public func forget() async {
       log.clear()
+      for item in privateLogs { item.log.clear() }
       await outbox.discardAll()
     }
 
@@ -61,8 +68,8 @@
       guard shown?.presentingViewController == nil, var top = window.rootViewController else { return }
       // Over whatever is open: a sheet of the root alone would not appear then.
       while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
-      let screen = UIHostingController(
-        rootView: ProblemReportScreen(draft: ReportDraft(about: Self.about, log: log.text), outbox: outbox))
+      let draft = ReportDraft(about: Self.about, log: log.text, privateLogs: privateLogs)
+      let screen = UIHostingController(rootView: ProblemReportScreen(draft: draft, outbox: outbox))
       screen.modalPresentationStyle = .formSheet
       shown = screen
       top.present(screen, animated: true)

@@ -42,10 +42,11 @@
             if draft.includesLogs {
               Text(verbatim: draft.about).font(.footnote).foregroundStyle(.secondary)
               if !draft.log.isEmpty {
-                NavigationLink("Look at the logs") { LogScreen(log: draft.log) }
+                NavigationLink("Look at the logs") { LogScreen(title: Text("Logs"), log: draft.log) }
               }
             }
           }
+          ForEach($draft.privateParts) { $part in privateSection($part) }
           if !unsent.isEmpty {
             Section("Not sent yet") {
               ForEach(unsent) { report in unsentRow(report) }
@@ -87,6 +88,18 @@
       .task { unsent = await outbox.unsent() }
     }
 
+    private func privateSection(_ part: Binding<ReportDraft.PrivatePart>) -> some View {
+      let title = Text(verbatim: part.wrappedValue.title)
+      let text = part.wrappedValue.log.text
+      return Section {
+        Toggle(isOn: part.isIncluded) { title }
+        // Also while it is off, so that it can be read before it is agreed to.
+        NavigationLink("Read it first") { LogScreen(title: title, log: text) }
+      } footer: {
+        Text("This can be private. It is only sent if you turn it on.")
+      }
+    }
+
     private func unsentRow(_ report: ProblemReport) -> some View {
       VStack(alignment: .leading, spacing: 8) {
         Text(verbatim: report.text).lineLimit(2)
@@ -112,7 +125,7 @@
       Task {
         do {
           let answer = try await outbox.send(report)
-          if isDraft { draft.text = "" }
+          if isDraft { draft.startAgain() }
           unsent = await outbox.unsent()
           // Stays open for what is still written or waits.
           notice = Notice(title: "Sent. Thank you!", detail: answer, closes: draft.text.isEmpty && unsent.isEmpty)
@@ -120,7 +133,7 @@
           unsent = await outbox.unsent()
           let isKept = unsent.contains { $0.id == report.id }
           // Else the words are only in the text field.
-          if isDraft && isKept { draft.text = "" }
+          if isDraft && isKept { draft.startAgain() }
           notice = Notice(
             title: isKept
               ? "Not sent. It is kept, and you can send it again from here."
@@ -133,9 +146,13 @@
   }
 
   private struct LogScreen: View {
+    let title: Text
     let lines: [Substring]
 
-    init(log: String) { lines = log.split(separator: "\n") }
+    init(title: Text, log: String) {
+      self.title = title
+      lines = log.split(separator: "\n")
+    }
 
     var body: some View {
       ScrollView {
@@ -147,7 +164,7 @@
         .textSelection(.enabled)
         .padding()
       }
-      .navigationTitle("Logs")
+      .navigationTitle(title)
       .navigationBarTitleDisplayMode(.inline)
     }
   }
