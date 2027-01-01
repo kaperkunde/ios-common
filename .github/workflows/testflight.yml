@@ -1,0 +1,244 @@
+name: TestFlight
+
+# Builds an app, uploads it to TestFlight for internal testers and tags the commit with its version.
+# An app calls this from a workflow of its own: see "Send an app to TestFlight" in the README.
+#
+# This repository is public: what belongs to one app comes in as an input or a secret. The secrets
+# are only given to the steps that sign and upload, not to those that run the app's own build.
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: Labels of the Mac to run on, as a JSON list. There is no fallback to another one.
+        type: string
+        required: true
+      scheme:
+        description: The Xcode scheme that builds the app.
+        type: string
+        required: true
+      directory:
+        description: The folder with the Xcode project or workspace.
+        type: string
+        default: .
+      prepare:
+        description: Shell commands to run in that folder before the build, like "xcodegen generate".
+        type: string
+        default: ""
+      entitlements:
+        description: >-
+          One bundle a line, for the app and each extension that has entitlements. The name of the
+          built bundle, a colon and a space, then its entitlements file in that folder.
+        type: string
+        default: ""
+      tag-prefix:
+        description: What stands before the version in the app's tags, like "v".
+        type: string
+        default: ""
+    secrets:
+      TEAM_ID:
+        description: The id of the Apple developer team.
+        required: true
+      ASC_KEY_ID:
+        description: The id of a team key for the App Store Connect API, with the role Admin.
+        required: true
+      ASC_ISSUER_ID:
+        description: The issuer id of that key.
+        required: true
+      ASC_KEY:
+        description: The text of that key's .p8 file.
+        required: true
+    outputs:
+      version:
+        description: The version that was uploaded.
+        value: ${{ jobs.version.outputs.version }}
+
+permissions:
+  contents: read
+
+# Two releases at once would pick the same version.
+concurrency:
+  group: testflight-upload-${{ inputs.scheme }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Pick the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - id: next
+        name: Take the next minor version after the highest tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFIX: ${{ inputs.tag-prefix }}
+        shell: bash
+        run: |
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')
+          number='(0|[1-9][0-9]{0,8})'
+          major=
+          minor=
+          while read -r tag; do
+            [[ $tag == "$PREFIX"* ]] || continue
+            [[ ${tag#"$PREFIX"} =~ ^$number\.$number\.$number$ ]] || continue
+            if [[ -z $major ]] || ((BASH_REMATCH[1] > major ||
+              (BASH_REMATCH[1] == major && BASH_REMATCH[2] > minor))); then
+              major=${BASH_REMATCH[1]}
+              minor=${BASH_REMATCH[2]}
+            fi
+          done <<< "$tags"
+          if [[ -z $major ]]; then
+            version=1.0.0
+            echo "::notice::No tag like ${PREFIX}1.0.0 yet, so this is the first version."
+          else
+            version=$major.$((minor + 1)).0
+          fi
+          echo "Version $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  upload:
+    name: Build and upload
+    needs: version
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.directory }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      # Apple takes a build number once for each version. A run that failed after its upload can
+      # so be run again.
+      BUILD: ${{ github.run_number }}.${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Prepare
+        if: inputs.prepare != ''
+        env:
+          PREPARE: ${{ inputs.prepare }}
+        run: bash -euo pipefail -c "$PREPARE"
+      - name: Archive without signing
+        env:
+          SCHEME: ${{ inputs.scheme }}
+        run: |
+          archive="$RUNNER_TEMP/testflight.xcarchive"
+          rm -rf "$archive" "$RUNNER_TEMP/testflight-build"
+          xcodebuild archive -quiet -scheme "$SCHEME" -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$archive" \
+            -derivedDataPath "$RUNNER_TEMP/testflight-build" \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGNING_ALLOWED=NO
+          apps=("$archive"/Products/Applications/*.app)
+          if [[ ${#apps[@]} != 1 || ! -d ${apps[0]} ]]; then
+            echo "::error::The scheme has to archive exactly one app, but archived: ${apps[*]}"
+            exit 1
+          fi
+          echo "APP=${apps[0]}" >> "$GITHUB_ENV"
+          # An Info.plist with a fixed version ignores the one given above.
+          failed=0
+          while IFS= read -r bundle; do
+            for want in "CFBundleShortVersionString $VERSION MARKETING_VERSION" \
+              "CFBundleVersion $BUILD CURRENT_PROJECT_VERSION"; do
+              read -r key value setting <<< "$want"
+              is=$(/usr/libexec/PlistBuddy -c "Print $key" "$bundle/Info.plist") || is=missing
+              if [[ $is != "$value" ]]; then
+                echo "::error::$(basename "$bundle"): $key is $is, not $value." \
+                  "Set it to \$($setting) in its Info.plist."
+                failed=1
+              fi
+            done
+          done < <(find "${apps[0]}" \( -name '*.app' -o -name '*.appex' \) -type d)
+          exit $failed
+      - name: Add the entitlements
+        env:
+          ENTITLEMENTS: ${{ inputs.entitlements }}
+          TEAM_ID: ${{ secrets.TEAM_ID }}
+        run: |
+          # The export signs for real, and takes the entitlements from the signature it finds. An
+          # archive without one would lose them, so this gives it one that needs no certificate.
+          plist="$RUNNER_TEMP/testflight.entitlements"
+          used=0
+          # Contents before what holds them: a signature covers what is inside.
+          while IFS= read -r bundle; do
+            name=$(basename "$bundle")
+            file=
+            while IFS= read -r line; do
+              [[ $line != "$name: "* ]] || file=${line#"$name: "}
+            done <<< "$ENTITLEMENTS"
+            if [[ -z $file ]]; then
+              case $name in
+                *.app | *.appex) echo "::notice::$name has no entitlements." ;;
+              esac
+              codesign --force --sign - --timestamp=none "$bundle"
+              continue
+            fi
+            used=$((used + 1))
+            plutil -convert xml1 -o "$plist" "$file"
+            # Xcode fills these in when it signs a build.
+            id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$bundle/Info.plist")
+            sed -i.bak -E \
+              -e "s/\\$\((AppIdentifierPrefix|TeamIdentifierPrefix)\)/$TEAM_ID./g" \
+              -e "s/\\$\(DEVELOPMENT_TEAM\)/$TEAM_ID/g" \
+              -e "s/\\$\((CFBundleIdentifier|PRODUCT_BUNDLE_IDENTIFIER)\)/$id/g" "$plist"
+            if grep -F '$(' "$plist"; then
+              echo "::error::$file: this variable is not known here. Write its value."
+              exit 1
+            fi
+            codesign --force --sign - --timestamp=none --entitlements "$plist" "$bundle"
+          done < <(find "$APP" -depth \( -name '*.framework' -o -name '*.dylib' \
+            -o -name '*.appex' -o -name '*.app' \))
+          wanted=$(grep -c '[^[:space:]]' <<< "$ENTITLEMENTS" || true)
+          if [[ $used != "$wanted" ]]; then
+            echo "::error::$wanted lines of entitlements, but $used fit a bundle in the app." \
+              'A line is like "MyApp.app: MyApp/MyApp.entitlements".'
+            exit 1
+          fi
+      - name: Sign and upload
+        env:
+          TEAM_ID: ${{ secrets.TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY: ${{ secrets.ASC_KEY }}
+        run: |
+          key="$RUNNER_TEMP/testflight-key.p8"
+          trap 'rm -f "$key"' EXIT
+          rm -f "$key"
+          (umask 077; printf '%s\n' "$ASC_KEY" > "$key")
+          options="$RUNNER_TEMP/testflight-options.plist"
+          cat > "$options" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>testFlightInternalTestingOnly</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>uploadSymbols</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/testflight.xcarchive" \
+            -exportPath "$RUNNER_TEMP/testflight-export" -exportOptionsPlist "$options" \
+            -allowProvisioningUpdates -authenticationKeyPath "$key" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+  tag:
+    # A job of its own, so that nothing of the app's build runs with the right to write.
+    name: Tag the release
+    needs: [version, upload]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag-prefix }}${{ needs.version.outputs.version }}
+        run: |
+          gh api --silent "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          echo "Uploaded and tagged as $TAG" >> "$GITHUB_STEP_SUMMARY"
